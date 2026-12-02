@@ -1,5 +1,16 @@
 const IGNORED_SHEETS = new Set(["sheet1", "bảng tổng hợp"]);
 
+const DEFAULT_SUMMARY_COLUMNS = [
+  "Số tiền mã 41 cột trong quý",
+  "Số tiền mã 23 cột trong quý",
+  "Số tiền mã 24 cột trong quý",
+  "Số còn dư mã 44 cột trong quý",
+  "Số còn Thanh toán mã 45 cột trong quý",
+  "Kinh phí tạm ứng phải nộp (mã 48 lũy kế)",
+  "Kinh phí tạm ứng đã nộp (mã 49 lũy kế)",
+  "Kinh phí tạm ứng đã nộp chuyển kỳ sau trong quý (mã 50)",
+];
+
 let targetFile = null;
 let sourceFiles = [];
 let outputBuffer = null;
@@ -19,6 +30,13 @@ const btnReset = document.getElementById("btnReset");
 const statusText = document.getElementById("statusText");
 const searchInput = document.getElementById("searchInput");
 
+function normalizeText(str) {
+  return String(str || "")
+    .normalize("NFC")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function normalizeCode(val) {
   if (val === null || val === undefined) return "";
   if (typeof val === "object") {
@@ -29,7 +47,7 @@ function normalizeCode(val) {
   if (typeof val === "number") {
     return Number.isInteger(val) ? String(val) : String(val).trim();
   }
-  return String(val).trim();
+  return normalizeText(val);
 }
 
 function getRawCellValue(cell) {
@@ -70,7 +88,7 @@ function parseHeaderRules(ws, headerRow = 3, startCol = 4) {
   for (let c = startCol; c <= maxCol; c++) {
     const raw = getRawCellValue(row.getCell(c));
     if (raw === null || raw === undefined) continue;
-    const headerText = String(raw).replace(/\s+/g, " ").trim();
+    const headerText = normalizeText(raw);
     if (!headerText) continue;
 
     const lower = headerText.toLowerCase();
@@ -98,7 +116,8 @@ function parseHeaderRules(ws, headerRow = 3, startCol = 4) {
 }
 
 function extractChildSheet(ws, fileName) {
-  const sheetName = ws.name.trim();
+  const sheetName = normalizeText(ws.name);
+  const kyQuyetToan = normalizeCode(getRawCellValue(ws.getCell("A2")));
   const innerCode = normalizeCode(getRawCellValue(ws.getCell("B2")));
   const unitName = normalizeCode(getRawCellValue(ws.getCell("C2")));
   const metrics = new Map();
@@ -112,13 +131,97 @@ function extractChildSheet(ws, fileName) {
     metrics.set(maSo, { trongQuy, luyKe });
   }
 
-  return { fileName, sheetName, innerCode, unitName, metrics };
+  return { fileName, sheetName, kyQuyetToan, innerCode, unitName, metrics };
 }
 
 function findSummarySheet(wb, preferredName = "Bảng tổng hợp") {
-  const exact = wb.getWorksheet(preferredName);
-  if (exact) return exact;
-  return wb.worksheets.find((s) => s.name.trim().toLowerCase() === preferredName.toLowerCase()) || null;
+  const targetNorm = normalizeText(preferredName).toLowerCase();
+  return (
+    wb.worksheets.find((s) => normalizeText(s.name).toLowerCase() === targetNorm) || null
+  );
+}
+
+function createSummarySheet(wb, validChildren) {
+  const ws = wb.addWorksheet("Bảng tổng hợp", {
+    views: [{ state: "frozen", ySplit: 3 }],
+  });
+
+  // Đưa sheet Bảng tổng hợp lên đầu danh sách (vị trí 0)
+  ws.orderNo = 0;
+
+  const samplePeriod = validChildren.find((c) => c.kyQuyetToan)?.kyQuyetToan || "";
+  const titleText = samplePeriod
+    ? `Số liệu tổng hợp (Kỳ ${samplePeriod})`
+    : "Số liệu tổng hợp";
+
+  ws.mergeCells("A1:K1");
+  const titleCell = ws.getCell("A1");
+  titleCell.value = titleText;
+  titleCell.font = { name: "Times New Roman", size: 14, bold: true };
+  titleCell.alignment = { horizontal: "center", vertical: "middle" };
+  ws.getRow(1).height = 28;
+
+  const headers = ["STT", "Tên CSKCB", "Mã CSKCB", ...DEFAULT_SUMMARY_COLUMNS];
+  const headerRow = ws.getRow(3);
+  headerRow.height = 42;
+
+  const thinBorder = {
+    top: { style: "thin" },
+    left: { style: "thin" },
+    bottom: { style: "thin" },
+    right: { style: "thin" },
+  };
+
+  headers.forEach((text, idx) => {
+    const cell = headerRow.getCell(idx + 1);
+    cell.value = text;
+    cell.font = { name: "Times New Roman", size: 11, bold: true };
+    cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+    cell.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "FFF2F4F8" },
+    };
+    cell.border = thinBorder;
+  });
+
+  ws.getColumn(1).width = 7;
+  ws.getColumn(2).width = 46;
+  ws.getColumn(3).width = 12;
+  for (let c = 4; c <= 11; c++) {
+    ws.getColumn(c).width = 18;
+  }
+
+  // Tạo sẵn danh sách dòng CSKCB từ các sheet con hợp lệ
+  const uniqueUnits = new Map();
+  for (const child of validChildren) {
+    uniqueUnits.set(child.sheetName, child);
+  }
+
+  let stt = 1;
+  let rowIdx = 4;
+  for (const child of uniqueUnits.values()) {
+    const row = ws.getRow(rowIdx);
+    row.getCell(1).value = stt++;
+    row.getCell(1).alignment = { horizontal: "center", vertical: "middle" };
+    row.getCell(2).value = child.unitName;
+    row.getCell(2).alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+    row.getCell(3).value = child.sheetName;
+    row.getCell(3).alignment = { horizontal: "center", vertical: "middle" };
+
+    for (let c = 1; c <= 11; c++) {
+      const cell = row.getCell(c);
+      cell.font = { name: "Times New Roman", size: 11 };
+      cell.border = thinBorder;
+      if (c >= 4) {
+        cell.numFmt = "#,##0";
+        cell.alignment = { horizontal: "right", vertical: "middle" };
+      }
+    }
+    rowIdx++;
+  }
+
+  return ws;
 }
 
 function setupDropzone(zone, input, onFiles) {
@@ -205,9 +308,46 @@ btnProcess.addEventListener("click", async () => {
     const wbTarget = new ExcelJS.Workbook();
     await wbTarget.xlsx.load(targetBuf);
 
-    const wsSummary = findSummarySheet(wbTarget);
+    const filesToScan = sourceFiles.length ? sourceFiles : [targetFile];
+    const warnings = [];
+    const allChildren = [];
+    let skippedCount = 0;
+
+    // 1. Quét trước toàn bộ sheet con từ tất cả các file nguồn
+    for (const srcFile of filesToScan) {
+      let wbSrc = wbTarget;
+      if (srcFile !== targetFile) {
+        const buf = await srcFile.arrayBuffer();
+        wbSrc = new ExcelJS.Workbook();
+        await wbSrc.xlsx.load(buf);
+      }
+
+      for (const wsChild of wbSrc.worksheets) {
+        const normName = normalizeText(wsChild.name).toLowerCase();
+        if (IGNORED_SHEETS.has(normName)) continue;
+
+        const child = extractChildSheet(wsChild, srcFile.name);
+
+        // Nguyên tắc: Chỉ khớp mã mới tổng hợp
+        if (child.innerCode && child.sheetName !== child.innerCode) {
+          warnings.push(
+            `[${child.fileName}] Tên sheet '${child.sheetName}' không khớp với Mã CSKCB bên trong (cột B = '${child.innerCode}'). Đã bỏ qua.`
+          );
+          skippedCount++;
+          continue;
+        }
+
+        allChildren.push(child);
+      }
+    }
+
+    // 2. Tìm sheet 'Bảng tổng hợp' hoặc tự động sinh mới nếu chưa có
+    let wsSummary = findSummarySheet(wbTarget);
     if (!wsSummary) {
-      throw new Error("Không tìm thấy sheet 'Bảng tổng hợp' trong file đích.");
+      wsSummary = createSummarySheet(wbTarget, allChildren);
+      warnings.unshift(
+        "File đích chưa có sheet 'Bảng tổng hợp' nên hệ thống đã tự động tạo mới sheet 'Bảng tổng hợp' từ danh sách các sheet con hợp lệ."
+      );
     }
 
     const rules = parseHeaderRules(wsSummary, 3, 4);
@@ -224,71 +364,47 @@ btnProcess.addEventListener("click", async () => {
       }
     }
 
-    const filesToScan = sourceFiles.length ? sourceFiles : [targetFile];
     const seenCodes = new Map();
-    const warnings = [];
     const matchedUnits = [];
-    let skippedCount = 0;
     let totalCells = 0;
 
-    for (const srcFile of filesToScan) {
-      let wbSrc = wbTarget;
-      if (srcFile !== targetFile) {
-        const buf = await srcFile.arrayBuffer();
-        wbSrc = new ExcelJS.Workbook();
-        await wbSrc.xlsx.load(buf);
+    for (const child of allChildren) {
+      if (!codeMap.has(child.sheetName)) {
+        warnings.push(
+          `[${child.fileName}] Mã '${child.sheetName}' không tồn tại ở cột C trên Bảng tổng hợp. Đã bỏ qua.`
+        );
+        skippedCount++;
+        continue;
       }
 
-      for (const wsChild of wbSrc.worksheets) {
-        if (IGNORED_SHEETS.has(wsChild.name.trim().toLowerCase())) continue;
+      if (seenCodes.has(child.sheetName)) {
+        warnings.push(
+          `Cảnh báo trùng mã '${child.sheetName}': dữ liệu từ '${child.fileName}' sẽ ghi đè dữ liệu từ '${seenCodes.get(child.sheetName)}'.`
+        );
+      }
+      seenCodes.set(child.sheetName, child.fileName);
 
-        const child = extractChildSheet(wsChild, srcFile.name);
+      const targetRows = codeMap.get(child.sheetName);
+      for (const rowIdx of targetRows) {
+        const row = wsSummary.getRow(rowIdx);
+        const rowValues = {};
 
-        if (child.innerCode && child.sheetName !== child.innerCode) {
-          warnings.push(
-            `[${child.fileName}] Tên sheet '${child.sheetName}' không khớp với Mã CSKCB bên trong (cột B = '${child.innerCode}'). Đã bỏ qua.`
-          );
-          skippedCount++;
-          continue;
+        for (const rule of rules) {
+          const m = child.metrics.get(rule.maSo) || { trongQuy: 0, luyKe: 0 };
+          const val = rule.period === "trong_quy" ? m.trongQuy : m.luyKe;
+          row.getCell(rule.colIdx).value = val;
+          rowValues[rule.colLetter] = val;
+          totalCells++;
         }
 
-        if (!codeMap.has(child.sheetName)) {
-          warnings.push(
-            `[${child.fileName}] Mã '${child.sheetName}' không tồn tại ở cột C trên Bảng tổng hợp. Đã bỏ qua.`
-          );
-          skippedCount++;
-          continue;
-        }
-
-        if (seenCodes.has(child.sheetName)) {
-          warnings.push(
-            `Cảnh báo trùng mã '${child.sheetName}': dữ liệu từ '${child.fileName}' sẽ ghi đè dữ liệu từ '${seenCodes.get(child.sheetName)}'.`
-          );
-        }
-        seenCodes.set(child.sheetName, child.fileName);
-
-        const targetRows = codeMap.get(child.sheetName);
-        for (const rowIdx of targetRows) {
-          const row = wsSummary.getRow(rowIdx);
-          const rowValues = {};
-
-          for (const rule of rules) {
-            const m = child.metrics.get(rule.maSo) || { trongQuy: 0, luyKe: 0 };
-            const val = rule.period === "trong_quy" ? m.trongQuy : m.luyKe;
-            row.getCell(rule.colIdx).value = val;
-            rowValues[rule.colLetter] = val;
-            totalCells++;
-          }
-
-          const unitNameBth = normalizeCode(getRawCellValue(row.getCell(2)));
-          matchedUnits.push({
-            file: child.fileName,
-            code: child.sheetName,
-            row: rowIdx,
-            unitName: unitNameBth || child.unitName,
-            values: rowValues,
-          });
-        }
+        const unitNameBth = normalizeCode(getRawCellValue(row.getCell(2)));
+        matchedUnits.push({
+          file: child.fileName,
+          code: child.sheetName,
+          row: rowIdx,
+          unitName: unitNameBth || child.unitName,
+          values: rowValues,
+        });
       }
     }
 
