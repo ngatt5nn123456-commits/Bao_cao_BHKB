@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tổng hợp Số liệu Quyết toán BHYT</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+</head>
+<body>
+  <div class="container">
+    <header class="app-header">
+      <div>
+        <h1>Hệ thống Tổng hợp Số liệu Quyết toán BHYT</h1>
+        <p class="subtitle">
+          Tự động đọc các sheet CSKCB con, đối soát khớp mã và điền vào <strong>Bảng tổng hợp</strong> (giữ nguyên định dạng gốc).
+        </p>
+      </div>
+      <span class="badge">Offline Web App</span>
+    </header>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-title">1. File Excel đích (chứa <code>Bảng tổng hợp</code>)</div>
+        <label class="dropzone" id="targetDropzone">
+          <input type="file" id="targetInput" accept=".xlsx" hidden />
+          <div class="dropzone-icon">📄</div>
+          <div class="dropzone-text" id="targetLabel">
+            Kéo thả file Excel vào đây hoặc <strong>bấm để chọn file</strong>
+          </div>
+          <div class="dropzone-hint">Hỗ trợ định dạng .xlsx</div>
+        </label>
+      </div>
+
+      <div class="card">
+        <div class="card-title">2. Gộp thêm nhiều file nguồn (Tùy chọn)</div>
+        <label class="dropzone dropzone-multi" id="sourcesDropzone">
+          <input type="file" id="sourcesInput" accept=".xlsx" multiple hidden />
+          <div class="dropzone-icon">📚</div>
+          <div class="dropzone-text">
+            Chọn hoặc kéo thả <strong>nhiều file huyện/cơ sở</strong> để gộp chung
+          </div>
+          <div class="dropzone-hint">Để trống nếu chỉ tổng hợp các sheet có sẵn trong File đích</div>
+        </label>
+        <div id="sourcesList" class="file-chips"></div>
+      </div>
+    </section>
+
+    <section class="actions-bar">
+      <button id="btnProcess" class="btn btn-primary" disabled>
+        ⚡ Chạy Tổng hợp Dữ liệu
+      </button>
+      <button id="btnDownload" class="btn btn-success" disabled>
+        ⬇ Tải file Excel Kết quả (.xlsx)
+      </button>
+      <button id="btnReset" class="btn btn-ghost">Làm mới</button>
+      <span id="statusText" class="status-text">Vui lòng chọn file Excel đích để bắt đầu.</span>
+    </section>
+
+    <section id="rulesSection" class="card hidden">
+      <div class="card-title">Quy tắc Ánh xạ Cột (Tự động đọc từ Dòng 3 của Bảng tổng hợp)</div>
+      <div id="rulesGrid" class="rules-grid"></div>
+    </section>
+
+    <section id="statsSection" class="stats-grid hidden">
+      <div class="stat-card stat-ok">
+        <div class="stat-value" id="statMatched">0</div>
+        <div class="stat-label">CSKCB khớp mã & đã điền</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value" id="statCells">0</div>
+        <div class="stat-label">Tổng số ô đã cập nhật</div>
+      </div>
+      <div class="stat-card stat-warn">
+        <div class="stat-value" id="statSkipped">0</div>
+        <div class="stat-label">Sheet bỏ qua (không khớp mã)</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value" id="statFiles">0</div>
+        <div class="stat-label">Số file nguồn đã quét</div>
+      </div>
+    </section>
+
+    <section id="warningsSection" class="card card-warn hidden">
+      <div class="card-title">⚠️ Cảnh báo & Sheet bị bỏ qua (Chỉ khớp mã mới tổng hợp)</div>
+      <ul id="warningsList" class="warnings-list"></ul>
+    </section>
+
+    <section id="previewSection" class="card hidden">
+      <div class="preview-header">
+        <div class="card-title">Bảng Xem trước Dữ liệu Đã Tổng hợp</div>
+        <input
+          type="text"
+          id="searchInput"
+          class="search-input"
+          placeholder="Tìm theo mã CSKCB hoặc tên đơn vị..."
+        />
+      </div>
+      <div class="table-wrap">
+        <table id="previewTable">
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
